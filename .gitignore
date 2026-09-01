@@ -1,0 +1,10 @@
+*.pt
+*.pth
+checkpoints/*.pt
+!checkpoints/.gitkeep
+
+.ipynb_checkpoints/
+__pycache__/
+*.pyc
+.env
+.DS_Store
