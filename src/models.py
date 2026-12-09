@@ -4,6 +4,7 @@ Model architecture for MedVQALite — Phase 1 (closed yes/no questions).
 Vision encoder: ViT-B/16 (frozen)
 Text encoder:   PubMedBERT + LoRA (r=4, query/value)
 Fusion:         Bidirectional cross-modal attention + learned gated fusion
+Head:           Single logit (sigmoid -> Yes/No)
 """
 
 import torch
@@ -22,14 +23,20 @@ class CrossModalAttention(nn.Module):
         self.norm1 = nn.LayerNorm(dim)
         self.norm2 = nn.LayerNorm(dim)
 
-    def forward(self, image_embeds, text_embeds):
+    def forward(self, image_embeds, text_embeds, text_padding_mask=None):
+        """
+        text_padding_mask: bool [batch, text_len], True where the token is
+        padding. Without it the image->text branch attends to [PAD] tokens
+        (questions are padded to a fixed length).
+        """
         tv_out, _ = self.text_to_image(
             query=text_embeds, key=image_embeds, value=image_embeds
         )
         tv_out = self.norm1(text_embeds + tv_out)
 
         vt_out, _ = self.image_to_text(
-            query=image_embeds, key=text_embeds, value=text_embeds
+            query=image_embeds, key=text_embeds, value=text_embeds,
+            key_padding_mask=text_padding_mask,
         )
         vt_out = self.norm2(image_embeds + vt_out)
 
@@ -57,20 +64,6 @@ class GatedFusion(nn.Module):
         return fused, alpha, beta
 
 
-class QuestionTypeClassifier(nn.Module):
-    def __init__(self, dim=768):
-        super().__init__()
-        self.net = nn.Sequential(
-            nn.Linear(dim, 256),
-            nn.ReLU(),
-            nn.Dropout(0.3),
-            nn.Linear(256, 2),
-        )
-
-    def forward(self, fused):
-        return self.net(fused)
-
-
 class ClosedHead(nn.Module):
     def __init__(self, dim=768):
         super().__init__()
@@ -81,15 +74,24 @@ class ClosedHead(nn.Module):
 
 
 class MedVQALite(nn.Module):
-    def __init__(self, vit, pubmedbert_lora):
+    """
+    ablate: None (full model), "no_image" (image embeddings zeroed) or
+    "no_text" (question embeddings zeroed). The ablations give the
+    question-only / image-only baselines needed to show the model uses
+    both modalities.
+    """
+
+    def __init__(self, vit, pubmedbert_lora, ablate=None):
         super().__init__()
+        if ablate not in (None, "no_image", "no_text"):
+            raise ValueError(f"unknown ablate option: {ablate!r}")
+        self.ablate = ablate
         self.vit = vit
         self.vit.eval()
         self.text_encoder = pubmedbert_lora
 
         self.cross_attn = CrossModalAttention(dim=768, num_heads=8)
         self.fusion = GatedFusion(dim=768)
-        self.qtype_classifier = QuestionTypeClassifier(dim=768)
         self.closed_head = ClosedHead(dim=768)
 
     def train(self, mode=True):
@@ -107,10 +109,15 @@ class MedVQALite(nn.Module):
         )
         text_embeds = text_out.last_hidden_state
 
-        cls_tv, cls_vt = self.cross_attn(image_embeds, text_embeds)
-        fused, alpha, beta = self.fusion(cls_tv, cls_vt)
+        if self.ablate == "no_image":
+            image_embeds = torch.zeros_like(image_embeds)
+        elif self.ablate == "no_text":
+            text_embeds = torch.zeros_like(text_embeds)
 
-        qtype_logits = self.qtype_classifier(fused)
+        cls_tv, cls_vt = self.cross_attn(
+            image_embeds, text_embeds, text_padding_mask=(attention_mask == 0)
+        )
+        fused, alpha, beta = self.fusion(cls_tv, cls_vt)
         closed_logit = self.closed_head(fused)
 
-        return closed_logit, qtype_logits, alpha, beta
+        return closed_logit, alpha, beta
