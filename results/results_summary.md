@@ -1,5 +1,23 @@
 # Experiment Log
 
+## Evaluation protocol and caveats (read first)
+
+- "Val Acc" in the tables below is accuracy on the VQA-RAD **test** split
+  (251 closed questions), which was also used to pick the best epoch. It is
+  therefore slightly optimistic. Runs made with the current code report a
+  separate held-out test accuracy; see the README usage section.
+- With n = 251, one question = 0.4 points and the 95% interval on a single
+  accuracy is about ±6 points (66.93% = 168/251 → 60.9-72.5%; 68.13% =
+  171/251 → 62.1-73.6%). Differences of a few points between rows are not
+  distinguishable from noise unless they were repeated over seeds.
+- Seed counts are recorded only where stated in the Notes column. Rows
+  without one should be treated as single runs.
+- All rows were run before two code fixes (cross-attention now masks [PAD]
+  tokens; the untrained question-type head was removed). They have not
+  been re-run on the current code.
+- Only the ViT baseline path is in the repo; code for the other rows is not
+  yet included.
+
 ## Vision Encoder: ViT-B/16 (frozen, ImageNet-pretrained)
 
 | Run | Config | Data | Val Acc | Notes |
@@ -31,7 +49,7 @@ just far more patch tokens.
 
 ## Key Findings
 
-1. **Every architectural addition tested on ViT hurt performance**
+1. **In the recorded runs, every architectural addition tested on ViT scored lower**
    (FeedForward block at two sizes, multi-layer attention-weighted
    fusion, naive multi-layer averaging) — consistent with a training
    set too small (~750 samples) to support added trainable capacity.

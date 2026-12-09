@@ -1,3 +1,4 @@
+import math
 import random
 import numpy as np
 import torch
@@ -9,6 +10,17 @@ def set_seed(seed=42):
     np.random.seed(seed)
     torch.manual_seed(seed)
     torch.cuda.manual_seed_all(seed)
+
+
+def wilson_interval(correct, total, z=1.96):
+    """95% Wilson score interval for an accuracy of correct/total."""
+    if total == 0:
+        return 0.0, 0.0
+    p = correct / total
+    denom = 1 + z**2 / total
+    centre = (p + z**2 / (2 * total)) / denom
+    half = z * math.sqrt(p * (1 - p) / total + z**2 / (4 * total**2)) / denom
+    return centre - half, centre + half
 
 
 def print_confusion_matrix(all_labels, all_preds, run_name=""):
